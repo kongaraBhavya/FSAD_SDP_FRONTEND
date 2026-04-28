@@ -5,7 +5,7 @@ import { useApp } from '../context/AppContext';
 
 export default function ProfessionalDashboard() {
     const location = useLocation();
-    const { professionals, professionalProfile, updateProfile, addService, requests, updateRequestStatus, setProfessionalProfile } = useApp();
+    const { professionals, professionalProfile, updateProfile, addService, requests, updateRequestStatus, fetchProfessionalRequests, setProfessionalProfile } = useApp();
     const [activeTab, setActiveTab] = useState('overview');
     const [editMode, setEditMode] = useState(false);
     const [form, setForm] = useState({ name: professionalProfile.name, bio: professionalProfile.bio, location: professionalProfile.location, price: professionalProfile.price });
@@ -18,14 +18,35 @@ export default function ProfessionalDashboard() {
     // Load correct professional profile on mount
     useEffect(() => {
         const currentUser = JSON.parse(localStorage.getItem('currentUser') || '{}');
-        if (currentUser.professionalId && currentUser.role === 'professional') {
-            const professional = professionals.find(p => p.id === currentUser.professionalId);
+        const professionalName = currentUser.name || currentUser.fullName || currentUser.professionalName;
+        if (currentUser.role === 'professional') {
+            let professional = null;
+            if (currentUser.professionalId) {
+                professional = professionals.find(p => p.id === currentUser.professionalId);
+            }
+            if (!professional && professionalName) {
+                professional = professionals.find(p => p.name === professionalName);
+            }
             if (professional) {
                 setProfessionalProfile(professional);
                 setForm({ name: professional.name, bio: professional.bio, location: professional.location, price: professional.price });
             }
         }
     }, [professionals, setProfessionalProfile]);
+
+    useEffect(() => {
+        const loadProfessionalRequests = async () => {
+            const professionalName = professionalProfile?.name || JSON.parse(localStorage.getItem('currentUser') || '{}').name;
+            if (professionalName) {
+                try {
+                    await fetchProfessionalRequests(professionalName);
+                } catch (error) {
+                    console.error('Failed to load professional requests:', error);
+                }
+            }
+        };
+        loadProfessionalRequests();
+    }, [professionalProfile, fetchProfessionalRequests]);
 
     // Update active tab based on URL path
     useEffect(() => {
@@ -41,7 +62,7 @@ export default function ProfessionalDashboard() {
         }
     }, [location.pathname]);
 
-    const myRequests = requests.filter(r => r.professionalId === professionalProfile.id);
+    const myRequests = requests.filter(r => r.professionalName === professionalProfile.name);
     const pendingCount = myRequests.filter(r => r.status === 'pending').length;
     const acceptedCount = myRequests.filter(r => r.status === 'accepted').length;
 
@@ -85,9 +106,7 @@ export default function ProfessionalDashboard() {
 
     const handleRequestAction = async (reqId, action) => {
         try {
-            // Simulate API call
-            await new Promise(res => setTimeout(res, 500));
-            updateRequestStatus(reqId, action);
+            await updateRequestStatus(reqId, action);
         } catch (error) {
             console.error('Error updating request:', error);
         }

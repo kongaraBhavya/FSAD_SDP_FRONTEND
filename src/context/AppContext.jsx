@@ -1,6 +1,8 @@
 import { createContext, useContext, useState, useEffect } from 'react';
-import { professionals as initialProfessionals, mockRequests as initialRequests, mockComplaints as initialComplaints, serviceCategories as initialCategories, users as initialUsers } from '../data/mockData';
+import { professionals as initialProfessionals, mockComplaints as initialComplaints, serviceCategories as initialCategories, users as initialUsers } from '../data/mockData';
 import { initializeDemoUsers } from '../config/demoCredentials';
+import supportService from '../api/supportService';
+import requestService from '../api/requestService';
 
 const AppContext = createContext(null);
 
@@ -56,10 +58,24 @@ export function AppProvider({ children }) {
         localStorage.setItem('professionals', JSON.stringify(professionals));
     }, [professionals]);
 
-    const [requests, setRequests] = useState(initialRequests);
+    const [requests, setRequests] = useState([]);
     const [complaints, setComplaints] = useState(initialComplaints);
     const [serviceCategories, setServiceCategories] = useState(initialCategories);
+    const [supportRequests, setSupportRequests] = useState([]);
     
+    // Load support tickets from backend
+    useEffect(() => {
+        const loadSupportTickets = async () => {
+            try {
+                const tickets = await supportService.getSupportTickets();
+                setSupportRequests(Array.isArray(tickets) ? tickets : []);
+            } catch (error) {
+                console.error('Failed to load support tickets:', error);
+            }
+        };
+        loadSupportTickets();
+    }, []);
+
     // Initialize users from localStorage or mockData
     const [users, setUsers] = useState(() => {
         const storedUsers = localStorage.getItem('users');
@@ -94,26 +110,95 @@ export function AppProvider({ children }) {
     // Professional profile (for the logged-in professional)
     const [professionalProfile, setProfessionalProfile] = useState(initialProfessionals[0]);
 
-    // Hire a professional (User action)
-    const hireRequest = (professional, service) => {
+    const getCurrentUserName = () => {
         const currentUser = JSON.parse(localStorage.getItem('currentUser') || '{}');
-        const newRequest = {
-            id: requests.length + 1,
-            userId: currentUser.userId || 99,
-            userName: currentUser.fullName || 'You',
-            professionalId: professional.id,
-            professionalName: professional.name,
-            service,
-            date: new Date().toISOString().split('T')[0],
-            status: 'pending',
-            address: 'Your Location',
-        };
-        setRequests(prev => [newRequest, ...prev]);
+        return currentUser.name || currentUser.fullName || currentUser.userName || currentUser.email || 'You';
     };
 
-    // Professional accepts/rejects a request
-    const updateRequestStatus = (id, status) => {
-        setRequests(prev => prev.map(r => r.id === id ? { ...r, status } : r));
+    // Hire a professional (User action)
+    const hireRequest = async (userName, professionalName, service) => {
+        const payload = {
+            userName: userName || getCurrentUserName(),
+            professionalName,
+        };
+        const createdRequest = await requestService.createRequest({
+            userName: payload.userName,
+            professionalName: payload.professionalName,
+        });
+        const status = createdRequest.status?.toLowerCase() || 'pending';
+        const newRequest = {
+            ...createdRequest,
+            id: createdRequest.id || Date.now(),
+            userName: payload.userName,
+            professionalName,
+            service,
+            address: createdRequest.address || 'Your Location',
+            date: createdRequest.date || new Date().toISOString().split('T')[0],
+            status,
+        };
+        setRequests(prev => [newRequest, ...prev]);
+        return newRequest;
+    };
+    const normalizeRequest = (ticket) => ({
+        ...ticket,
+        status: ticket.status?.toLowerCase() || 'pending',
+    });
+
+    const updateRequestStatus = async (id, status) => {
+        const updatedRequest = await requestService.updateRequestStatus(id, status);
+        const normalized = normalizeRequest({ ...updatedRequest, status });
+        setRequests(prev => prev.map(r => r.id === id ? { ...r, ...normalized } : r));
+        return normalized;
+    };
+
+    const fetchUserRequests = async (userName) => {
+        if (!userName) return [];
+        const userRequests = await requestService.getUserRequests(userName);
+        const normalizedRequests = Array.isArray(userRequests) ? userRequests.map(normalizeRequest) : [];
+        setRequests(normalizedRequests);
+        return normalizedRequests;
+    };
+
+    const fetchProfessionalRequests = async (professionalName) => {
+        if (!professionalName) return [];
+        const professionalRequests = await requestService.getProfessionalRequests(professionalName);
+        const normalizedRequests = Array.isArray(professionalRequests) ? professionalRequests.map(normalizeRequest) : [];
+        setRequests(normalizedRequests);
+        return normalizedRequests;
+    };
+
+    const normalizePriority = (priority) => {
+        if (!priority) return 'Medium';
+        return `${priority.charAt(0).toUpperCase()}${priority.slice(1).toLowerCase()}`;
+    };
+
+    // User submits a support request
+    const submitSupportRequest = async (ticket) => {
+        const currentUser = JSON.parse(localStorage.getItem('currentUser') || '{}');
+        const userName = currentUser.name || currentUser.fullName || currentUser.userName || currentUser.email || 'You';
+        const payload = {
+            userName,
+            subject: ticket.subject,
+            category: ticket.category,
+            priority: normalizePriority(ticket.priority),
+            description: ticket.description,
+        };
+
+        const createdTicket = await supportService.createSupportTicket(payload);
+        const newTicket = {
+            ...createdTicket,
+            userId: currentUser.userId || 99,
+            userName,
+            status: createdTicket.status || 'open',
+            date: createdTicket.date || new Date().toISOString().split('T')[0],
+        };
+        setSupportRequests(prev => [newTicket, ...prev]);
+        return newTicket;
+    };
+
+    // Support resolves a user support request
+    const resolveSupportRequest = (id) => {
+        setSupportRequests(prev => prev.map(r => r.id === id ? { ...r, status: 'resolved' } : r));
     };
 
     // Support resolves a complaint
@@ -206,11 +291,14 @@ export function AppProvider({ children }) {
         professionals, setProfessionals,
         requests, setRequests,
         complaints, setComplaints,
+        supportRequests, setSupportRequests,
         serviceCategories, setServiceCategories,
         users, setUsers,
         professionalProfile, setProfessionalProfile,
         hireRequest,
         updateRequestStatus,
+        fetchUserRequests,
+        fetchProfessionalRequests,
         submitProfessionalRating,
         resolveComplaint,
         addCategory,
@@ -219,6 +307,8 @@ export function AppProvider({ children }) {
         addService,
         logout,
         syncUsers,
+        submitSupportRequest,
+        resolveSupportRequest,
     };
 
     return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
